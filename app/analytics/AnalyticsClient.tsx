@@ -208,6 +208,12 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
       product: ProductItem;
       sold: number;
       returns: number;
+      rtoGood: number;
+      rtoDefective: number;
+      custGood: number;
+      custDefective: number;
+      rto: number;
+      customer: number;
     }> = {};
 
     products.forEach((p) => {
@@ -215,6 +221,12 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
         product: p,
         sold: 0,
         returns: 0,
+        rtoGood: 0,
+        rtoDefective: 0,
+        custGood: 0,
+        custDefective: 0,
+        rto: 0,
+        customer: 0,
       };
     });
 
@@ -236,10 +248,31 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
           productMetricsMap[m.productId].returns += m.quantity;
         }
 
-        if (m.type === "RETURN_RTO") rtoGood += m.quantity;
-        else if (m.type === "RETURN_RTO_DEFECTIVE") rtoDefective += m.quantity;
-        else if (m.type === "RETURN_GOOD") customerGood += m.quantity;
-        else if (m.type === "RETURN_DEFECTIVE") customerDefective += m.quantity;
+        if (m.type === "RETURN_RTO") {
+          rtoGood += m.quantity;
+          if (productMetricsMap[m.productId]) {
+            productMetricsMap[m.productId].rtoGood += m.quantity;
+            productMetricsMap[m.productId].rto += m.quantity;
+          }
+        } else if (m.type === "RETURN_RTO_DEFECTIVE") {
+          rtoDefective += m.quantity;
+          if (productMetricsMap[m.productId]) {
+            productMetricsMap[m.productId].rtoDefective += m.quantity;
+            productMetricsMap[m.productId].rto += m.quantity;
+          }
+        } else if (m.type === "RETURN_GOOD") {
+          customerGood += m.quantity;
+          if (productMetricsMap[m.productId]) {
+            productMetricsMap[m.productId].custGood += m.quantity;
+            productMetricsMap[m.productId].customer += m.quantity;
+          }
+        } else if (m.type === "RETURN_DEFECTIVE") {
+          customerDefective += m.quantity;
+          if (productMetricsMap[m.productId]) {
+            productMetricsMap[m.productId].custDefective += m.quantity;
+            productMetricsMap[m.productId].customer += m.quantity;
+          }
+        }
 
         if (m.platformId && platformStats[m.platformId]) {
           platformStats[m.platformId].returns += m.quantity;
@@ -254,24 +287,44 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
     const overallReturnRate = totalSold > 0 ? (totalReturns / totalSold) * 100 : 0;
     const totalRto = rtoGood + rtoDefective;
     const totalCustomer = customerGood + customerDefective;
+    const overallRtoRate = totalSold > 0 ? (totalRto / totalSold) * 100 : 0;
+    const overallCustomerRate = totalSold > 0 ? (totalCustomer / totalSold) * 100 : 0;
 
-    // Platform performance list
+    // Platform performance list with pieces and percentages
     const platformList = Object.entries(platformStats)
-      .map(([id, stat]) => ({
-        id,
-        ...stat,
-        returnRate: stat.sold > 0 ? (stat.returns / stat.sold) * 100 : 0,
-      }))
+      .map(([id, stat]) => {
+        const rto = stat.rtoGood + stat.rtoDefective;
+        const customer = stat.custGood + stat.custDefective;
+        const returnRate = stat.sold > 0 ? (stat.returns / stat.sold) * 100 : 0;
+        const rtoRate = stat.sold > 0 ? (rto / stat.sold) * 100 : 0;
+        const custRate = stat.sold > 0 ? (customer / stat.sold) * 100 : 0;
+        return {
+          id,
+          ...stat,
+          rto,
+          customer,
+          returnRate,
+          rtoRate,
+          custRate,
+        };
+      })
       .filter((p) => p.sold > 0 || p.returns > 0)
       .sort((a, b) => b.sold - a.sold);
 
-    // Top 5 Return Products (minimum 1 return)
+    // Top 5 Return Products (minimum 1 return) with pieces and percentages
     const topReturnProducts = Object.values(productMetricsMap)
       .filter((item) => item.returns > 0)
-      .map((item) => ({
-        ...item,
-        rate: item.sold > 0 ? (item.returns / item.sold) * 100 : 100,
-      }))
+      .map((item) => {
+        const rate = item.sold > 0 ? (item.returns / item.sold) * 100 : 100;
+        const rtoRate = item.sold > 0 ? (item.rto / item.sold) * 100 : 0;
+        const custRate = item.sold > 0 ? (item.customer / item.sold) * 100 : 0;
+        return {
+          ...item,
+          rate,
+          rtoRate,
+          custRate,
+        };
+      })
       .sort((a, b) => b.returns - a.returns || b.rate - a.rate)
       .slice(0, 5);
 
@@ -348,6 +401,8 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
         totalSold,
         totalReturns,
         overallReturnRate,
+        overallRtoRate,
+        overallCustomerRate,
         totalRto,
         totalCustomer,
         rtoGood,
@@ -600,8 +655,10 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
           </div>
           <div className="mt-2">
             <p className="text-2xl font-bold text-orange-700">{stats.totalReturns}</p>
-            <p className="text-[11px] text-gray-400 mt-0.5">
-              RTO: {stats.totalRto} • Customer: {stats.totalCustomer}
+            <p className="text-[11px] text-gray-500 mt-1 font-medium flex items-center gap-1.5 flex-wrap">
+              <span>RTO: <strong className="text-gray-900">{stats.totalRto}</strong> <span className="text-orange-700 font-bold">({stats.overallRtoRate.toFixed(1)}%)</span></span>
+              <span className="text-gray-300">•</span>
+              <span>Cust: <strong className="text-gray-900">{stats.totalCustomer}</strong> <span className="text-rose-700 font-bold">({stats.overallCustomerRate.toFixed(1)}%)</span></span>
             </p>
           </div>
         </div>
@@ -624,7 +681,11 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
                 {stats.overallReturnRate < 15 ? "Healthy" : stats.overallReturnRate <= 25 ? "Warning" : "Critical"}
               </span>
             </div>
-            <p className="text-[11px] text-gray-400 mt-0.5">Industry benchmark &lt; 15%</p>
+            <p className="text-[11px] text-gray-500 mt-1 font-medium flex items-center gap-1.5 flex-wrap">
+              <span>RTO: <strong className="text-orange-700 font-bold">{stats.overallRtoRate.toFixed(1)}%</strong></span>
+              <span className="text-gray-300">•</span>
+              <span>Customer: <strong className="text-rose-700 font-bold">{stats.overallCustomerRate.toFixed(1)}%</strong></span>
+            </p>
           </div>
         </div>
 
@@ -818,10 +879,24 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
                       </div>
                     </div>
 
-                    {/* Micro breakdown: RTO vs Customer */}
-                    <div className="flex items-center justify-between text-[11px] font-medium pt-2 border-t border-dashed border-gray-100 text-gray-600 flex-wrap gap-1">
-                      <span>RTO: <strong className="text-gray-900">{p.rtoGood + p.rtoDefective}</strong> ({p.rtoGood} Good • {p.rtoDefective} Bad)</span>
-                      <span>Cust: <strong className="text-gray-900">{p.custGood + p.custDefective}</strong> ({p.custGood} Good • {p.custDefective} Bad)</span>
+                    {/* Micro breakdown: RTO vs Customer with Pieces and % */}
+                    <div className="flex items-center justify-between text-[11px] font-medium pt-2.5 border-t border-dashed border-gray-100 text-gray-600 flex-wrap gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-orange-400 shrink-0" />
+                        <span>
+                          RTO: <strong className="text-gray-900">{p.rto} pcs</strong>{" "}
+                          <span className="text-orange-700 font-bold">({p.rtoRate.toFixed(1)}%)</span>{" "}
+                          <span className="text-gray-400 text-[10px]">({p.rtoGood} Good • {p.rtoDefective} Bad)</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+                        <span>
+                          Cust: <strong className="text-gray-900">{p.customer} pcs</strong>{" "}
+                          <span className="text-rose-700 font-bold">({p.custRate.toFixed(1)}%)</span>{" "}
+                          <span className="text-gray-400 text-[10px]">({p.custGood} Good • {p.custDefective} Bad)</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1021,6 +1096,24 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
                         </p>
                       </div>
                     </div>
+
+                    {/* Micro Breakdown: RTO vs Customer Return with Pieces & % */}
+                    <div className="flex items-center justify-between text-[11px] font-medium pt-2 border-t border-dashed border-gray-100 text-gray-600 flex-wrap gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" />
+                        <span>
+                          RTO: <strong className="text-gray-900">{item.rto} pcs</strong>{" "}
+                          <span className="text-orange-700 font-bold">({item.rtoRate.toFixed(1)}%)</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
+                        <span>
+                          Customer: <strong className="text-gray-900">{item.customer} pcs</strong>{" "}
+                          <span className="text-rose-700 font-bold">({item.custRate.toFixed(1)}%)</span>
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 );
               })}
@@ -1036,6 +1129,8 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3 text-right">Sold</th>
                     <th className="px-4 py-3 text-right">Returns</th>
+                    <th className="px-4 py-3 text-right">RTO</th>
+                    <th className="px-4 py-3 text-right">Customer</th>
                     <th className="px-4 py-3 text-right">Return Rate</th>
                   </tr>
                 </thead>
@@ -1063,6 +1158,14 @@ export function AnalyticsClient({ initialData }: AnalyticsClientProps) {
                         </td>
                         <td className="px-4 py-3.5 text-right font-bold text-rose-700">
                           {item.returns}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-medium">
+                          <span className="text-gray-900 font-bold">{item.rto} pcs</span>
+                          <span className="text-xs text-orange-700 block font-semibold">({item.rtoRate.toFixed(1)}%)</span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-medium">
+                          <span className="text-gray-900 font-bold">{item.customer} pcs</span>
+                          <span className="text-xs text-rose-700 block font-semibold">({item.custRate.toFixed(1)}%)</span>
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <span className={`inline-block px-2.5 py-1 rounded-lg text-xs font-bold ${

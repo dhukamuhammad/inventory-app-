@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import prisma from "@/lib/prisma";
+import MobileChannelDropdown from "@/components/dashboard/MobileChannelDropdown";
 
 export default async function DashboardPage() {
   const [products, recentMovements, allMovements] = await Promise.all([
@@ -54,35 +55,46 @@ export default async function DashboardPage() {
   let totalReturns = 0;
   let totalRto = 0;
   let totalCustomer = 0;
-  const platformStatsMap: Record<string, { name: string; sold: number; returns: number }> = {};
+  const platformStatsMap: Record<string, { name: string; sold: number; returns: number; rto: number; customer: number }> = {};
 
   allMovements.forEach((m) => {
     if (m.type === "OUT") {
       totalSold += m.quantity;
       if (m.platform) {
         if (!platformStatsMap[m.platform.id]) {
-          platformStatsMap[m.platform.id] = { name: m.platform.name, sold: 0, returns: 0 };
+          platformStatsMap[m.platform.id] = { name: m.platform.name, sold: 0, returns: 0, rto: 0, customer: 0 };
         }
         platformStatsMap[m.platform.id].sold += m.quantity;
       }
     } else if (m.type.startsWith("RETURN")) {
       totalReturns += m.quantity;
-      if (m.type.includes("RTO")) totalRto += m.quantity;
+      const isRto = m.type.includes("RTO");
+      if (isRto) totalRto += m.quantity;
       else totalCustomer += m.quantity;
 
       if (m.platform) {
         if (!platformStatsMap[m.platform.id]) {
-          platformStatsMap[m.platform.id] = { name: m.platform.name, sold: 0, returns: 0 };
+          platformStatsMap[m.platform.id] = { name: m.platform.name, sold: 0, returns: 0, rto: 0, customer: 0 };
         }
         platformStatsMap[m.platform.id].returns += m.quantity;
+        if (isRto) {
+          platformStatsMap[m.platform.id].rto += m.quantity;
+        } else {
+          platformStatsMap[m.platform.id].customer += m.quantity;
+        }
       }
     }
   });
 
   const overallReturnRate = totalSold > 0 ? (totalReturns / totalSold) * 100 : 0;
+  const overallRtoRate = totalSold > 0 ? (totalRto / totalSold) * 100 : 0;
+  const overallCustomerRate = totalSold > 0 ? (totalCustomer / totalSold) * 100 : 0;
+
   const platformSummaries = Object.values(platformStatsMap).map((p) => ({
     ...p,
     rate: p.sold > 0 ? (p.returns / p.sold) * 100 : 0,
+    rtoRate: p.sold > 0 ? (p.rto / p.sold) * 100 : 0,
+    custRate: p.sold > 0 ? (p.customer / p.sold) * 100 : 0,
   })).sort((a, b) => b.sold - a.sold);
 
   // Calculate low stock items using dynamic threshold
@@ -249,6 +261,19 @@ export default async function DashboardPage() {
             </div>
           </div>
 
+          {/* Detailed Return Breakdown Pill */}
+          <div className="flex items-center justify-between text-[11px] font-medium bg-gray-50/90 rounded-xl px-3 py-2 border border-gray-100">
+            <span className="text-gray-500 font-semibold flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+              RTO: <strong className="text-gray-900 font-bold">{totalRto} pcs</strong> <span className="text-rose-600 font-semibold">({overallRtoRate.toFixed(1)}%)</span>
+            </span>
+            <span className="text-gray-300">•</span>
+            <span className="text-gray-500 font-semibold flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              Cust: <strong className="text-gray-900 font-bold">{totalCustomer} pcs</strong> <span className="text-amber-600 font-semibold">({overallCustomerRate.toFixed(1)}%)</span>
+            </span>
+          </div>
+
           {/* Dual Split Visual Track */}
           <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden flex">
             <div
@@ -272,6 +297,9 @@ export default async function DashboardPage() {
               {platformSummaries.length} Channels Active
             </span>
           </div>
+
+          {/* Interactive Mobile Channel Dropdown (Default Closed) */}
+          <MobileChannelDropdown channels={platformSummaries} />
         </div>
 
         {/* 3. Attention Required: Restock Items */}
@@ -535,21 +563,45 @@ export default async function DashboardPage() {
 
           {/* 4 Executive Metric Tiles */}
           <div className="grid grid-cols-4 gap-4 mt-5">
-            <div className="bg-gray-50/80 p-4 rounded-xl">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">All-Time Units Sold</span>
-              <p className="text-2xl font-black text-gray-900 mt-1">{totalSold.toLocaleString()} <span className="text-xs font-normal text-gray-400">pcs</span></p>
+            <div className="bg-gray-50/80 p-4 rounded-xl flex flex-col justify-between">
+              <div>
+                <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">All-Time Units Sold</span>
+                <p className="text-2xl font-black text-gray-900 mt-1">{totalSold.toLocaleString()} <span className="text-xs font-normal text-gray-400">pcs</span></p>
+              </div>
+              <p className="text-[11px] font-medium text-gray-500 mt-2.5 pt-1.5 border-t border-gray-200/60">
+                Dispatched across {platformSummaries.length} channels
+              </p>
             </div>
-            <div className="bg-rose-50/60 p-4 rounded-xl">
-              <span className="text-xs font-semibold text-rose-700 uppercase tracking-wider">Total Units Returned</span>
-              <p className="text-2xl font-black text-rose-700 mt-1">{totalReturns.toLocaleString()} <span className="text-xs font-normal text-rose-400">pcs</span></p>
+            <div className="bg-rose-50/60 p-4 rounded-xl flex flex-col justify-between">
+              <div>
+                <span className="text-xs font-semibold text-rose-700 uppercase tracking-wider">Total Units Returned</span>
+                <p className="text-2xl font-black text-rose-700 mt-1">{totalReturns.toLocaleString()} <span className="text-xs font-normal text-rose-400">pcs</span></p>
+              </div>
+              <p className="text-[11px] font-medium text-rose-800/90 mt-2.5 pt-1.5 border-t border-rose-100 flex items-center justify-between">
+                <span>RTO: <strong className="font-bold">{totalRto}</strong> <span className="text-rose-600/80">({overallRtoRate.toFixed(1)}%)</span></span>
+                <span>•</span>
+                <span>Cust: <strong className="font-bold">{totalCustomer}</strong> <span className="text-rose-600/80">({overallCustomerRate.toFixed(1)}%)</span></span>
+              </p>
             </div>
-            <div className="bg-amber-50/60 p-4 rounded-xl">
-              <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Overall Return Rate</span>
-              <p className="text-2xl font-black text-amber-800 mt-1">{overallReturnRate.toFixed(1)}%</p>
+            <div className="bg-amber-50/60 p-4 rounded-xl flex flex-col justify-between">
+              <div>
+                <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider">Overall Return Rate</span>
+                <p className="text-2xl font-black text-amber-800 mt-1">{overallReturnRate.toFixed(1)}%</p>
+              </div>
+              <p className="text-[11px] font-medium text-amber-800/90 mt-2.5 pt-1.5 border-t border-amber-100 flex items-center justify-between">
+                <span>RTO: <strong className="font-bold">{overallRtoRate.toFixed(1)}%</strong></span>
+                <span>•</span>
+                <span>Customer: <strong className="font-bold">{overallCustomerRate.toFixed(1)}%</strong></span>
+              </p>
             </div>
-            <div className="bg-emerald-50/60 p-4 rounded-xl">
-              <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">Net Retained Units</span>
-              <p className="text-2xl font-black text-emerald-800 mt-1">{(totalSold - totalReturns).toLocaleString()} <span className="text-xs font-normal text-emerald-500">pcs</span></p>
+            <div className="bg-emerald-50/60 p-4 rounded-xl flex flex-col justify-between">
+              <div>
+                <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">Net Retained Units</span>
+                <p className="text-2xl font-black text-emerald-800 mt-1">{(totalSold - totalReturns).toLocaleString()} <span className="text-xs font-normal text-emerald-500">pcs</span></p>
+              </div>
+              <p className="text-[11px] font-medium text-emerald-800/90 mt-2.5 pt-1.5 border-t border-emerald-100">
+                {totalSold > 0 ? (((totalSold - totalReturns) / totalSold) * 100).toFixed(1) : 0}% kept by customers
+              </p>
             </div>
           </div>
 
@@ -557,18 +609,28 @@ export default async function DashboardPage() {
           {platformSummaries.length > 0 && (
             <div className="mt-5 pt-4 border-t border-gray-100">
               <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-3">Channel Breakdown</h4>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {platformSummaries.map((p) => (
-                  <div key={p.name} className="p-3 bg-gray-50/80 rounded-xl border border-gray-100 flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-bold text-gray-900">{p.name}</p>
-                      <p className="text-[11px] text-gray-500 mt-0.5">{p.sold} Sold • {p.returns} Ret</p>
+                  <div key={p.name} className="p-3.5 bg-gray-50/80 rounded-xl border border-gray-100 flex flex-col justify-between gap-2.5 hover:bg-gray-50 transition-colors">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-bold text-gray-900">{p.name}</p>
+                        <p className="text-[11px] text-gray-500 mt-0.5">{p.sold} Sold • {p.returns} Ret</p>
+                      </div>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-lg ${
+                        p.rate > 20 ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"
+                      }`}>
+                        {p.rate.toFixed(1)}% Ret
+                      </span>
                     </div>
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded-lg ${
-                      p.rate > 20 ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"
-                    }`}>
-                      {p.rate.toFixed(1)}%
-                    </span>
+                    <div className="pt-2 border-t border-gray-200/60 flex items-center justify-between text-[11px] text-gray-600 font-medium">
+                      <span>
+                        RTO: <strong className="text-rose-700 font-bold">{p.rto} pcs</strong> <span className="text-gray-400 font-semibold">({p.rtoRate.toFixed(1)}%)</span>
+                      </span>
+                      <span>
+                        Cust: <strong className="text-amber-700 font-bold">{p.customer} pcs</strong> <span className="text-gray-400 font-semibold">({p.custRate.toFixed(1)}%)</span>
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
