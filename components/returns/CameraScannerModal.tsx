@@ -108,7 +108,7 @@ export function CameraScannerModal({ isOpen, onClose, onScanResult, onOrderProce
         await html5QrCode.start(
           { facingMode: "environment" },
           {
-            fps: 20,
+            fps: 12,
             qrbox: { width: 300, height: 160 },
             aspectRatio: 1.0,
           },
@@ -192,12 +192,12 @@ export function CameraScannerModal({ isOpen, onClose, onScanResult, onOrderProce
     scanCooldownRef.current = true;
 
     if (!rapidModeRef.current) {
-      // Normal Mode: Play sweet beep, pass code back, close scanner
+      // Normal Mode: Play sweet beep, pass code back, close scanner immediately
       sound.playSuccessBeep();
-      stopScanner();
       scanCooldownRef.current = false;
       onScanResult(rawCode);
       onClose();
+      stopScanner();
       return;
     }
 
@@ -281,23 +281,58 @@ export function CameraScannerModal({ isOpen, onClose, onScanResult, onOrderProce
         throw new Error("Camera feed is not ready yet. Please wait 1 second.");
       }
 
-      // Draw high-resolution frame from live video
+      // 1. Focused target box crop (~85% width, ~35% height in center)
+      // Produces ~40-60KB compressed image for lightning-fast network transfer & OCR
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+
+      const cropW = Math.round(vw * 0.85);
+      const cropH = Math.round(vh * 0.35);
+      const startX = Math.round((vw - cropW) / 2);
+      const startY = Math.round((vh - cropH) / 2);
+
+      const targetW = Math.min(850, cropW);
+      const targetH = Math.round(targetW * (cropH / cropW));
+
       const canvas = document.createElement("canvas");
-      canvas.width = videoEl.videoWidth;
-      canvas.height = videoEl.videoHeight;
+      canvas.width = targetW;
+      canvas.height = targetH;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Could not initialize canvas for frame capture.");
-      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(videoEl, startX, startY, cropW, cropH, 0, 0, targetW, targetH);
 
-      const base64Data = canvas.toDataURL("image/jpeg", 0.9);
+      const base64Crop = canvas.toDataURL("image/jpeg", 0.82);
 
-      const res = await fetch("/api/returns/ocr", {
+      let res = await fetch("/api/returns/ocr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: base64Data }),
+        body: JSON.stringify({ image: base64Crop }),
       });
 
-      const data = await res.json();
+      let data = await res.json();
+
+      // 2. Full-frame safety fallback if user held phone tilted or off-center
+      if (!data.success) {
+        const fullW = Math.min(950, vw);
+        const fullH = Math.round(fullW * (vh / vw));
+        const fullCanvas = document.createElement("canvas");
+        fullCanvas.width = fullW;
+        fullCanvas.height = fullH;
+        const fullCtx = fullCanvas.getContext("2d");
+        if (fullCtx) {
+          fullCtx.drawImage(videoEl, 0, 0, fullW, fullH);
+          const base64Full = fullCanvas.toDataURL("image/jpeg", 0.80);
+          const fullRes = await fetch("/api/returns/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ image: base64Full }),
+          });
+          const fullData = await fullRes.json();
+          if (fullData.success) {
+            data = fullData;
+          }
+        }
+      }
 
       if (!data.success) {
         sound.playErrorBeep();
@@ -309,9 +344,9 @@ export function CameraScannerModal({ isOpen, onClose, onScanResult, onOrderProce
 
       if (!rapidModeRef.current) {
         sound.playSuccessBeep();
-        stopScanner();
         onScanResult(detectedId);
         onClose();
+        stopScanner();
         return;
       }
 

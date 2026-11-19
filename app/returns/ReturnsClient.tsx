@@ -99,19 +99,9 @@ export default function ReturnsClient({ initialSummary }: ReturnsClientProps) {
     }));
   };
 
-  // Auto-sync when camera modal closes (zero manual refresh needed)
-  const handleCloseScanner = async () => {
+  // Fast modal close without blocking database or search queries
+  const handleCloseScanner = () => {
     setIsScannerOpen(false);
-    try {
-      const fresh = await getReturnsSummary();
-      if (fresh) {
-        setRecentReturnsList(fresh.recentReturns || []);
-        setSummaryStats(fresh);
-      }
-    } catch (err) {
-      console.warn("Silent sync error:", err);
-      router.refresh();
-    }
   };
 
   // Ledger Filter States

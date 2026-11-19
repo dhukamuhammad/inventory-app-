@@ -16,27 +16,36 @@ export interface SearchOrderResult {
 }
 
 export async function lookupReturnOrder(rawQuery: string): Promise<SearchOrderResult> {
-  const query = (rawQuery || "").trim();
-  if (!query) {
+  const trimmed = (rawQuery || "").trim();
+  if (!trimmed) {
     return { success: false, message: "Please enter an Order ID or AWB tracking number." };
   }
 
-  // Derive base query without sub-order suffixes (e.g., "341588384850470016_1" -> "341588384850470016")
-  const baseQuery = query.replace(/[_\-\.][0-9a-zA-Z]+$/, "").trim();
+  // Sanitize query: strip common label noise/prefixes (e.g. "Order ID: ...", "AWB: ...", "Tracking No: ...", "#")
+  let cleanQuery = trimmed
+    .replace(/^(?:order\s*(?:id|no|number|#)?|awb\s*(?:no|#)?|tracking\s*(?:id|no|#)?|waybill\s*(?:no|#)?)\s*[:=\-#]?\s*/i, "")
+    .trim();
+  if (!cleanQuery) cleanQuery = trimmed;
+
+  // Base query without sub-order suffixes (e.g., "341588384850470016_1" -> "341588384850470016")
+  const baseQuery = cleanQuery.replace(/[_\-\.][0-9a-zA-Z]+$/, "").trim();
+
+  // Fast exact match candidates (exact, uppercase, base, and base uppercase)
+  const exactCandidates = Array.from(new Set([
+    cleanQuery,
+    cleanQuery.toUpperCase(),
+    cleanQuery.toLowerCase(),
+    ...(baseQuery && baseQuery !== cleanQuery ? [baseQuery, baseQuery.toUpperCase()] : []),
+  ]));
 
   try {
-    // 1. Exact match first (by clean query or base query)
-    const exactConditions: any[] = [
-      { orderId: { equals: query, mode: "insensitive" } },
-      { awb: { equals: query, mode: "insensitive" } },
-    ];
-    if (baseQuery && baseQuery !== query) {
-      exactConditions.push({ orderId: { equals: baseQuery, mode: "insensitive" } });
-    }
-
+    // 1. Lightning-fast exact B-Tree indexed search (uses PostgreSQL indexes directly in <5ms)
     let order = await prisma.dispatchedOrder.findFirst({
       where: {
-        OR: exactConditions,
+        OR: [
+          { orderId: { in: exactCandidates } },
+          { awb: { in: exactCandidates } },
+        ],
       },
       include: {
         items: {
@@ -53,13 +62,13 @@ export async function lookupReturnOrder(rawQuery: string): Promise<SearchOrderRe
       orderBy: { createdAt: "desc" },
     });
 
-    // 2. Prefix match (e.g. searching "341588384850470016" matches "341588384850470016_1")
+    // 2. Prefix match fallback (if exact match not found)
     if (!order) {
       const prefixConditions: any[] = [
-        { orderId: { startsWith: query, mode: "insensitive" } },
-        { awb: { startsWith: query, mode: "insensitive" } },
+        { orderId: { startsWith: cleanQuery, mode: "insensitive" } },
+        { awb: { startsWith: cleanQuery, mode: "insensitive" } },
       ];
-      if (baseQuery && baseQuery !== query) {
+      if (baseQuery && baseQuery !== cleanQuery) {
         prefixConditions.push({ orderId: { startsWith: baseQuery, mode: "insensitive" } });
       }
 
@@ -83,13 +92,13 @@ export async function lookupReturnOrder(rawQuery: string): Promise<SearchOrderRe
       });
     }
 
-    // 3. Fallback to contains match if exact and prefix not found
+    // 3. Substring match fallback (only if prefix not found)
     if (!order) {
       const containsConditions: any[] = [
-        { orderId: { contains: query, mode: "insensitive" } },
-        { awb: { contains: query, mode: "insensitive" } },
+        { orderId: { contains: cleanQuery, mode: "insensitive" } },
+        { awb: { contains: cleanQuery, mode: "insensitive" } },
       ];
-      if (baseQuery && baseQuery !== query) {
+      if (baseQuery && baseQuery !== cleanQuery) {
         containsConditions.push({ orderId: { contains: baseQuery, mode: "insensitive" } });
       }
 
@@ -116,7 +125,7 @@ export async function lookupReturnOrder(rawQuery: string): Promise<SearchOrderRe
     if (!order) {
       return {
         success: false,
-        message: `Order or AWB "${query}" database mein nahi mila. Please verify ki yeh order ScoviX ke dispatch system se confirm hua tha.`,
+        message: `Order or AWB "${cleanQuery}" database mein nahi mila. Please verify ki yeh order ScoviX ke dispatch system se confirm hua tha.`,
       };
     }
 
