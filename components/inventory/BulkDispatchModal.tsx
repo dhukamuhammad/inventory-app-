@@ -23,6 +23,7 @@ import {
   FileText,
   Search,
   ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -145,6 +146,7 @@ export function BulkDispatchModal({
   } | null>(null);
   const [skuSearchQuery, setSkuSearchQuery] = useState("");
   const [filterOnlyInStock, setFilterOnlyInStock] = useState(false);
+  const [orderToDelete, setOrderToDelete] = useState<ParsedOrder | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -183,6 +185,7 @@ export function BulkDispatchModal({
     setSkuPicker(null);
     setSkuSearchQuery("");
     setFilterOnlyInStock(false);
+    setOrderToDelete(null);
   };
 
   const pickerAvailableProducts = useMemo(() => {
@@ -505,6 +508,34 @@ export function BulkDispatchModal({
       ...parsedData,
       orders: updatedOrders,
     });
+  };
+
+  const handleConfirmDeleteOrder = () => {
+    if (!parsedData || !orderToDelete) return;
+
+    const updatedOrders = parsedData.orders.filter((ord) => ord.id !== orderToDelete.id);
+    const newSkuSummary = recalculateSummary(updatedOrders, parsedData.availableProducts);
+    const totalUnits = newSkuSummary.reduce((sum, s) => sum + s.totalQuantity, 0);
+    const unreadCount = updatedOrders.filter((o) => o.items.length === 0).length;
+    const dupCount = updatedOrders.filter((o) => o.isAlreadyDispatched).length;
+    const allDup = dupCount === updatedOrders.length && updatedOrders.length > 0;
+    const allFound =
+      newSkuSummary.length > 0 &&
+      newSkuSummary.every((s) => s.found) &&
+      unreadCount === 0;
+
+    setParsedData({
+      ...parsedData,
+      orders: updatedOrders,
+      totalOrders: updatedOrders.length,
+      totalUnits,
+      skuSummary: newSkuSummary,
+      allSkusFound: allFound,
+      unreadOrdersCount: unreadCount,
+      duplicateOrdersCount: dupCount,
+      allOrdersDuplicate: allDup,
+    });
+    setOrderToDelete(null);
   };
 
   const copyToClipboard = (text: string) => {
@@ -1208,7 +1239,15 @@ export function BulkDispatchModal({
 
                 {isOrderListExpanded && (
                   <div className="space-y-2.5 max-h-72 overflow-y-auto pr-0.5">
-                    {parsedData.orders.map((ord, idx) => (
+                    {parsedData.orders.length === 0 ? (
+                      <div className="p-6 rounded-2xl bg-gray-50/70 text-center space-y-1.5 border border-dashed border-gray-200">
+                        <p className="text-xs font-bold text-gray-700">Sabhi orders remove ho chuke hain</p>
+                        <p className="text-[11px] text-gray-500">
+                          Batch empty hai. Confirm karne ke liye nayi PDF upload karein.
+                        </p>
+                      </div>
+                    ) : (
+                      parsedData.orders.map((ord, idx) => (
                       <div
                         key={ord.id}
                         className="p-3.5 rounded-2xl bg-gray-50/70 hover:bg-gray-50 text-xs space-y-2.5 transition-colors shadow-2xs"
@@ -1273,6 +1312,15 @@ export function BulkDispatchModal({
                             >
                               {ord.paymentType}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => setOrderToDelete(ord)}
+                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 active:scale-95 text-rose-600 hover:text-rose-700 border border-rose-200/70 transition-all cursor-pointer"
+                              title={`Remove order ${ord.orderId}`}
+                              aria-label={`Remove order ${ord.orderId}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
 
@@ -1413,7 +1461,8 @@ export function BulkDispatchModal({
                           )}
                         </div>
                       </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 )}
               </div>
@@ -1479,7 +1528,17 @@ export function BulkDispatchModal({
             </button>
 
             {/* Primary Action Button: Flexible, Single Line, Adaptive Label */}
-            {allOrdersDuplicate ? (
+            {parsedData.orders.length === 0 ? (
+              <button
+                type="button"
+                disabled={true}
+                className="flex-1 py-2.5 px-3 bg-gray-100 text-gray-500 rounded-xl text-xs font-bold cursor-not-allowed flex items-center justify-center gap-1.5 whitespace-nowrap overflow-hidden text-ellipsis shadow-none"
+                title="Sabhi orders remove ho chuke hain"
+              >
+                <Trash2 className="w-4 h-4 text-gray-400 shrink-0" />
+                <span className="truncate">No Orders Left (Upload New)</span>
+              </button>
+            ) : allOrdersDuplicate ? (
               <button
                 type="button"
                 disabled={true}
@@ -1719,6 +1778,92 @@ export function BulkDispatchModal({
                   className="text-xs font-bold text-gray-700 hover:text-gray-900 active:bg-gray-100 px-3.5 py-1.5 bg-white border border-gray-200 rounded-xl shrink-0 cursor-pointer shadow-2xs"
                 >
                   Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* ======================================================== */}
+      {/* ⚠️ DELETE ORDER CONFIRMATION MODAL ("ARE YOU SURE?")     */}
+      {/* ======================================================== */}
+      {mounted &&
+        orderToDelete &&
+        createPortal(
+          <div className="fixed inset-0 z-[170] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            {/* Backdrop */}
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+              onClick={() => setOrderToDelete(null)}
+            />
+
+            {/* Confirmation Dialog */}
+            <div className="relative z-10 w-full sm:max-w-md bg-white rounded-t-[28px] sm:rounded-3xl shadow-2xl p-5 sm:p-6 space-y-4 animate-in slide-in-from-bottom sm:zoom-in-95 duration-200">
+              {/* Mobile Top Grab Handle */}
+              <div className="w-12 h-1.5 bg-gray-300 rounded-full mx-auto sm:hidden -mt-1 mb-1" />
+
+              <div className="flex flex-col items-center text-center">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mb-3 shadow-xs">
+                  <Trash2 className="w-5 h-5 stroke-[2.2]" />
+                </div>
+
+                <h3 className="text-base sm:text-lg font-bold text-gray-900">
+                  Delete Order from Dispatch?
+                </h3>
+                <p className="text-xs sm:text-sm text-gray-500 mt-1.5 leading-relaxed">
+                  Kya aap sure hain? Yeh order dispatch list se hata diya jayega — na iska stock cut hoga aur na yeh database me save hoga.
+                </p>
+              </div>
+
+              {/* Order Summary Box */}
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-gray-500 font-medium">Order ID</span>
+                  <span className="font-mono font-bold text-gray-900 truncate max-w-[220px]">
+                    {orderToDelete.orderId}
+                  </span>
+                </div>
+                {orderToDelete.awb && orderToDelete.awb !== "N/A" && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-gray-500 font-medium">AWB</span>
+                    <span className="font-mono font-semibold text-gray-700 truncate max-w-[220px]">
+                      {orderToDelete.awb}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-gray-500 font-medium">Customer</span>
+                  <span className="font-semibold text-gray-800 truncate max-w-[220px]">
+                    {orderToDelete.customerName || "Customer"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-200/70">
+                  <span className="text-gray-500 font-medium">Items</span>
+                  <span className="font-bold text-indigo-700 truncate max-w-[220px]">
+                    {orderToDelete.items.length > 0
+                      ? orderToDelete.items.map((it) => `${it.sku} (×${it.quantity})`).join(", ")
+                      : "No SKU detected"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOrderToDelete(null)}
+                  className="w-full sm:flex-1 h-11 px-4 text-xs sm:text-sm font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-[0.98] rounded-2xl transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteOrder}
+                  className="w-full sm:flex-1 h-11 px-4 text-xs sm:text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-[0.98] rounded-2xl shadow-sm shadow-rose-600/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Yes, Delete Order
                 </button>
               </div>
             </div>
